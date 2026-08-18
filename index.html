@@ -1,0 +1,714 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ผจญภัยป่ามหัศจรรย์ (AR Game)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Mali:wght@400;600;700&display=swap" rel="stylesheet">
+    
+    <!-- MediaPipe Face Detection -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_detection/face_detection.js" crossorigin="anonymous"></script>
+
+    <style>
+        body {
+            font-family: 'Mali', cursive;
+            margin: 0;
+            overflow: hidden;
+            background-color: #064e3b;
+            user-select: none;
+        }
+
+        .animate-bounce-custom {
+            animation: bounce-custom 2s infinite;
+        }
+        @keyframes bounce-custom {
+            0%, 100% { transform: translateY(0); }
+            50% { transform: translateY(-10px); }
+        }
+
+        .animate-glow {
+            animation: glow-text 1.5s ease-in-out infinite alternate;
+        }
+        @keyframes glow-text {
+            from { text-shadow: 0 0 5px #fff, 0 0 10px #facc15, 0 0 15px #eab308; }
+            to { text-shadow: 0 0 10px #fff, 0 0 20px #fde047, 0 0 30px #ca8a04; }
+        }
+
+        .btn-press {
+            transition: all 0.1s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        .btn-press:active {
+            transform: scale(0.9);
+            box-shadow: inset 0 4px 6px rgba(0,0,0,0.4);
+        }
+
+        #ui-layer {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none;
+        }
+        .pointer-events-auto { pointer-events: auto; }
+        
+        .glass-panel {
+            background: rgba(255, 255, 255, 0.9);
+            backdrop-filter: blur(8px);
+            border: 4px solid #4ade80;
+            border-radius: 20px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.25);
+        }
+
+        .loader {
+            border: 6px solid #f3f3f3;
+            border-top: 6px solid #22c55e;
+            border-radius: 50%;
+            width: 50px;
+            height: 50px;
+            animation: spin 1s linear infinite;
+            margin: 0 auto;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body class="text-gray-800">
+
+    <!-- Video element for AR Camera (Hidden) -->
+    <video id="webcam" class="hidden" autoplay playsinline></video>
+    
+    <!-- Main Game Canvas -->
+    <canvas id="gameCanvas" class="absolute top-0 left-0 w-full h-full"></canvas>
+
+    <div id="ui-layer" class="flex flex-col justify-between items-center p-4">
+        
+        <!-- Scoreboard (Top) - ขนาดเล็กกะทัดรัด -->
+        <div id="scoreboard-container" class="w-full flex justify-center hidden mt-2">
+            <div id="scoreboard" class="flex gap-4 justify-center flex-wrap">
+                <!-- Injected via JS -->
+            </div>
+        </div>
+
+        <!-- Main Menu -->
+        <div id="screen-main" class="pointer-events-auto glass-panel p-8 text-center flex flex-col items-center gap-5 my-auto max-w-xl mx-auto w-11/12">
+            <h1 class="text-4xl md:text-6xl font-extrabold text-green-600 animate-bounce-custom animate-glow">ผจญภัยป่ามหัศจรรย์</h1>
+            <p class="text-lg text-green-800 font-bold bg-green-100 px-6 py-2 rounded-full shadow-inner">AR Game - อ่านจับใจความ</p>
+            <div class="mt-3 w-full">
+                <p class="text-base mb-4 font-bold text-gray-700">เลือกจำนวนผู้เล่น</p>
+                <div class="flex gap-4 justify-center flex-wrap">
+                    <button onclick="startGameSetup(1)" class="btn-press bg-green-500 hover:bg-green-600 text-white font-bold py-3 px-8 rounded-full text-xl shadow-md border-b-4 border-green-700">1 คน</button>
+                    <button onclick="startGameSetup(2)" class="btn-press bg-blue-500 hover:bg-blue-600 text-white font-bold py-3 px-8 rounded-full text-xl shadow-md border-b-4 border-blue-700">2 คน</button>
+                    <button onclick="startGameSetup(3)" class="btn-press bg-purple-500 hover:bg-purple-600 text-white font-bold py-3 px-8 rounded-full text-xl shadow-md border-b-4 border-purple-700">3 คน</button>
+                </div>
+            </div>
+            <p id="camera-error" class="text-sm font-bold text-red-600 mt-2 hidden"></p>
+        </div>
+
+        <!-- Character Setup -->
+        <div id="screen-setup" class="hidden pointer-events-auto glass-panel p-8 text-center flex flex-col items-center w-11/12 max-w-2xl my-auto">
+            <h2 id="setup-title" class="text-3xl font-bold text-blue-600 mb-6 drop-shadow-sm">ผู้เล่นที่ 1: เลือกตัวละครสัตว์</h2>
+            <div class="flex flex-wrap justify-center gap-6" id="character-list">
+                <!-- Injected via JS -->
+            </div>
+        </div>
+
+        <!-- Question Box (Bottom) - ขนาดใหญ่ชัดเจน -->
+        <div id="screen-game-hud" class="hidden w-full flex justify-center mb-4 pointer-events-auto">
+            <div class="glass-panel p-5 text-center w-11/12 max-w-4xl border-blue-400 bg-white/95">
+                <p id="story-text" class="text-lg md:text-xl font-bold text-blue-900 leading-relaxed"></p>
+                <p id="question-text" class="text-xl md:text-2xl font-extrabold text-red-600 mt-2 animate-pulse"></p>
+            </div>
+        </div>
+        
+        <!-- Loading Screen -->
+        <div id="screen-loading" class="hidden pointer-events-auto glass-panel p-8 text-center my-auto w-11/12 max-w-sm mx-auto">
+            <div class="loader mb-4"></div>
+            <h2 class="text-xl font-bold text-green-700 animate-pulse">กำลังเตรียมป่ามหัศจรรย์...</h2>
+            <p class="text-sm text-gray-600 mt-1">กรุณาอนุญาตการใช้งานกล้อง</p>
+        </div>
+    </div>
+
+    <script>
+        const questions = [
+            { story: "วันศุกร์ นักเรียนช่วยกันปลูกต้นไม้รอบโรงเรียน เพื่อเพิ่มพื้นที่สีเขียว", question: "ใครเป็นผู้ปลูกต้นไม้รอบโรงเรียน?", answer: "นักเรียน", distractors: ["ตำรวจ", "คุณหมอ"] },
+            { story: "หลังเลิกเรียน มะลิช่วยเก็บขยะและกวาดพื้นในห้องเรียน", question: "มะลิทำอะไรบ้างหลังจากเลิกเรียน?", answer: "กวาดพื้น", distractors: ["ปลูกต้นไม้", "ทำอาหาร"] },
+            { story: "ตอนพักกลางวัน ต้นไปอ่านหนังสือนิทานที่ห้องสมุด", question: "ต้นไปอ่านหนังสือที่ไหน?", answer: "ห้องสมุด", distractors: ["ตลาด", "โรงพยาบาล"] },
+            { story: "ทุกเช้า แก้วเดินทางมาโรงเรียนพร้อมกับพี่สาว", question: "แก้วเดินทางมาโรงเรียนเมื่อไร?", answer: "ตอนเช้า", distractors: ["ตอนดึก", "เที่ยงคืน"] },
+            { story: "ก่อนออกจากห้องเรียน นัทปิดไฟและพัดลมเพื่อประหยัดพลังงาน", question: "ทำไมนัทจึงต้องปิดไฟและพัดลมก่อนออกจากห้องเรียน?", answer: "เพื่อประหยัดพลังงาน", distractors: ["เพื่อให้ห้องสกปรก", "เพื่อให้ฝนตก"] },
+            { story: "หลังเลิกเรียน บอลข้ามถนนโดยใช้ทางม้าลายอย่างระมัดระวัง", question: "บอลมีวิธีข้ามถนนอย่างไรเพื่อให้เกิดความปลอดภัย?", answer: "ใช้ทางม้าลาย", distractors: ["วิ่งตัดหน้ารถ", "หลับตาเดิน"] },
+            { story: "คุณตาปลูกผักหลายชนิดไว้ในสวนหลังบ้านสำหรับทำอาหาร", question: "ใครเป็นคนปลูกผักไว้ในสวนหลังบ้าน?", answer: "คุณตา", distractors: ["คุณครู", "นักเรียน"] },
+            { story: "นิดเห็นขวดน้ำตกอยู่บนพื้น จึงเก็บไปทิ้งลงถังขยะ", question: "เมื่อนิดเห็นขวดน้ำตกอยู่บนพื้น นิดทำอย่างไร?", answer: "เก็บทิ้งถังขยะ", distractors: ["เตะเล่น", "ทิ้งลงคลอง"] },
+            { story: "เย็นวันเสาร์ ก้องกับเพื่อนเล่นฟุตบอลที่สนามกีฬาใกล้บ้าน", question: "ก้องและเพื่อนไปเล่นฟุตบอลที่ไหน?", answer: "สนามกีฬา", distractors: ["ห้องสมุด", "ห้องเรียน"] },
+            { story: "ตอนบ่ายฝนตกหนัก คุณครูจึงให้นักเรียนรออยู่ในอาคารจนฝนเบา", question: "เหตุการณ์ฝนตกหนักเกิดขึ้นเมื่อไร?", answer: "ตอนบ่าย", distractors: ["ตอนเช้า", "ตอนเที่ยงคืน"] },
+            { story: "ปาล์มแปรงฟันทุกเช้าและก่อนนอน เพื่อดูแลฟันให้สะอาด", question: "ทำไมปาล์มจึงต้องแปรงฟันทุกเช้าและก่อนนอน?", answer: "เพื่อดูแลฟันให้สะอาด", distractors: ["เพื่อให้วิ่งเร็ว", "เพื่อให้ตัวสูง"] },
+            { story: "นักเรียนแยกขวดพลาสติกออกจากขยะทั่วไปก่อนนำไปทิ้ง", question: "ก่อนนำขยะไปทิ้ง นักเรียนมีวิธีจัดการกับขยะอย่างไร?", answer: "แยกขวดพลาสติกก่อนทิ้ง", distractors: ["ทิ้งรวมกัน", "ทิ้งลงพื้น"] },
+            { story: "มีนาใช้ AI ช่วยค้นหาความรู้ แล้วนำข้อมูลไปตรวจสอบกับหนังสือเรียน", question: "ใครเป็นผู้ใช้ AI ในการช่วยค้นหาความรู้?", answer: "มีนา", distractors: ["คุณหมอ", "ตำรวจ"] },
+            { story: "ภูผานำขวดน้ำส่วนตัวมาโรงเรียนแทนการใช้แก้วพลาสติก", question: "ภูผามีวิธีลดการใช้พลาสติกอย่างไร?", answer: "นำขวดน้ำส่วนตัวมาใช้", distractors: ["ซื้อแก้วพลาสติกเพิ่ม", "ทิ้งขวดลงพื้น"] },
+            { story: "หลังเลิกเรียน ใบหม่อนไปยืมหนังสือนิทานจากห้องสมุดของโรงเรียน", question: "ใบหม่อนไปยืมหนังสือจากที่ไหน?", answer: "ห้องสมุดของโรงเรียน", distractors: ["โรงอาหาร", "สนามฟุตบอล"] },
+            { story: "ทุกเย็น พ่อพาต้นกล้าไปวิ่งออกกำลังกายที่สวนสาธารณะ", question: "พ่อพาต้นกล้าไปวิ่งออกกำลังกายเมื่อไร?", answer: "ทุกเย็น", distractors: ["ตอนเที่ยงคืน", "ตอนเรียน"] },
+            { story: "ฟ้ารดน้ำต้นไม้ทุกวัน เพราะต้องการให้ต้นไม้เจริญเติบโต", question: "ทำไมฟ้าจึงต้องรดน้ำต้นไม้ทุกวัน?", answer: "ต้องการให้ต้นไม้เจริญเติบโต", distractors: ["เพื่อให้ต้นไม้แห้ง", "เพื่อให้ถนนสะอาด"] },
+            { story: "ก่อนรับประทานอาหาร นักเรียนล้างมือด้วยสบู่และน้ำสะอาด", question: "นักเรียนมีวิธีล้างมืออย่างไรก่อนรับประทานอาหาร?", answer: "ด้วยสบู่และน้ำสะอาด", distractors: ["ใช้ดิน", "ใช้สี"] },
+            { story: "วันพุธ คุณครูพานักเรียนไปเรียนรู้เรื่องสัตว์ที่สวนสัตว์", question: "ใครเป็นคนพานักเรียนไปเรียนรู้เรื่องสัตว์ที่สวนสัตว์?", answer: "คุณครู", distractors: ["พ่อค้า", "นักร้อง"] },
+            { story: "นักเรียนช่วยกันปิดไฟเมื่อไม่ใช้งาน และนำขวดน้ำส่วนตัวมาโรงเรียน", question: "นักเรียนทำสิ่งเหล่านี้ไปเพื่อจุดประสงค์ใด?", answer: "ประหยัดพลังงานและลดโลกร้อน", distractors: ["ใช้ไฟให้มากขึ้น", "เพิ่มขยะพลาสติก"] }
+        ];
+
+        const imgUrls = {
+            char1: 'https://i.postimg.cc/Dmypc6pj/image.png',
+            char2: 'https://i.postimg.cc/nMP2GJDf/image.png',
+            char3: 'https://i.postimg.cc/WD86FLVb/image.png',
+            char4: 'https://i.postimg.cc/Y4dY26NC/image.png',
+            leaf: 'https://i.postimg.cc/CRqwxSjB/image.png',
+            bg: 'https://i.postimg.cc/680GzrmQ/image.png'
+        };
+
+        const images = {};
+        for (let key in imgUrls) {
+            images[key] = new Image();
+            images[key].crossOrigin = "Anonymous";
+            images[key].src = imgUrls[key];
+            images[key].onerror = () => { images[key].failed = true; };
+        }
+
+        let gameState = 'MENU';
+        let totalPlayers = 1;
+        let currentPlayerSetup = 1;
+        let players = [];
+        let currentQuestionIdx = 0;
+        let leaves = [];
+        let particles = [];
+        let floatTexts = [];
+        let shockwaves = [];
+        let detectedFaces = [];
+        let isQuestionActive = false;
+        let isReadingStory = false;
+        
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        let cw, ch;
+
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            cw = canvas.width;
+            ch = canvas.height;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        let audioCtx;
+
+        function initAudio() {
+            if (!audioCtx) audioCtx = new AudioContext();
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            
+            if ('speechSynthesis' in window) {
+                let dummy = new SpeechSynthesisUtterance('');
+                dummy.volume = 0;
+                speechSynthesis.speak(dummy);
+            }
+        }
+
+        function playTone(freq, type, duration, vol = 0.3) {
+            if (!audioCtx) return;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+            gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + duration);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start();
+            osc.stop(audioCtx.currentTime + duration);
+        }
+
+        function playCorrectSound() {
+            playTone(523.25, 'sine', 0.1, 0.4);
+            setTimeout(() => playTone(659.25, 'sine', 0.1, 0.4), 100);
+            setTimeout(() => playTone(783.99, 'sine', 0.1, 0.4), 200);
+            setTimeout(() => playTone(1046.50, 'sine', 0.4, 0.5), 300);
+        }
+
+        function playWrongSound() {
+            playTone(300, 'sawtooth', 0.2, 0.4);
+            setTimeout(() => playTone(250, 'sawtooth', 0.4, 0.4), 150);
+        }
+
+        function speak(text, isAlert = false, onComplete = null) {
+            if ('speechSynthesis' in window) {
+                speechSynthesis.cancel();
+                const utterance = new SpeechSynthesisUtterance(text);
+                utterance.lang = 'th-TH';
+                utterance.rate = isAlert ? 1.2 : 0.95; 
+                utterance.pitch = isAlert ? 1.6 : 1.2; 
+                utterance.volume = 1.0;
+                
+                let isFired = false;
+                const fireCallback = () => {
+                    if (!isFired && onComplete) {
+                        isFired = true;
+                        onComplete();
+                    }
+                };
+
+                utterance.onend = fireCallback;
+                utterance.onerror = fireCallback;
+
+                speechSynthesis.speak(utterance);
+                
+                const fallbackTime = (text.length * 90) + 1000;
+                setTimeout(fireCallback, fallbackTime);
+            } else {
+                if (onComplete) onComplete();
+            }
+        }
+
+        function showScreen(id) {
+            ['screen-main', 'screen-setup', 'screen-game-hud', 'scoreboard-container', 'screen-loading'].forEach(s => {
+                const el = document.getElementById(s);
+                if(el) el.classList.add('hidden');
+            });
+            
+            if (id === 'screen-game') {
+                document.getElementById('screen-game-hud').classList.remove('hidden');
+                document.getElementById('scoreboard-container').classList.remove('hidden');
+            } else {
+                const target = document.getElementById(id);
+                if(target) target.classList.remove('hidden');
+            }
+        }
+
+        function startGameSetup(num) {
+            initAudio();
+            totalPlayers = num;
+            players = [];
+            currentPlayerSetup = 1;
+            gameState = 'SETUP';
+            renderCharacterSelection();
+            showScreen('screen-setup');
+        }
+
+        function renderCharacterSelection() {
+            document.getElementById('setup-title').innerText = `ผู้เล่นที่ ${currentPlayerSetup}: เลือกตัวละครสัตว์`;
+            const charContainer = document.getElementById('character-list');
+            charContainer.innerHTML = '';
+            
+            const chars = ['char1', 'char2', 'char3', 'char4'];
+            const charNames = ['จิ้งจอกน้อย', 'หมีใจดี', 'กระต่ายป่า', 'นกฮูกปัญญา'];
+            const colors = ['bg-orange-100 border-orange-500 text-orange-600', 
+                            'bg-blue-100 border-blue-500 text-blue-600', 
+                            'bg-pink-100 border-pink-500 text-pink-600', 
+                            'bg-indigo-100 border-indigo-500 text-indigo-600'];
+
+            chars.forEach((c, index) => {
+                const btn = document.createElement('div');
+                btn.className = `cursor-pointer border-3 rounded-2xl p-4 flex flex-col items-center hover:scale-105 transition-transform shadow-md ${colors[index].split(' ')[0]} ${colors[index].split(' ')[1]}`;
+                
+                if (images[c] && !images[c].failed) {
+                    btn.innerHTML = `<img src="${images[c].src}" class="w-24 h-24 object-contain pointer-events-none mb-2 drop-shadow-md" alt="Character">
+                                     <p class="font-bold text-base ${colors[index].split(' ')[2]}">${charNames[index]}</p>`;
+                } else {
+                    btn.innerHTML = `<div class="w-24 h-24 flex items-center justify-center bg-white rounded-full mb-2 shadow-inner text-base">สัตว์ ${index+1}</div>
+                                     <p class="font-bold text-base ${colors[index].split(' ')[2]}">${charNames[index]}</p>`;
+                }
+
+                btn.onclick = () => selectCharacter(c, colors[index].split(' ')[2], charNames[index]);
+                charContainer.appendChild(btn);
+            });
+        }
+
+        function selectCharacter(charId, colorClass, name) {
+            players.push({
+                id: currentPlayerSetup,
+                name: name,
+                charId: charId,
+                colorClass: colorClass,
+                score: 0,
+                x: 0, y: 0, size: 75, active: false // ปรับลดขนาดตัวละครให้เล็กลงกำลังดี
+            });
+
+            if (currentPlayerSetup < totalPlayers) {
+                currentPlayerSetup++;
+                renderCharacterSelection();
+            } else {
+                initAR();
+            }
+        }
+
+        function updateScoreboard() {
+            const board = document.getElementById('scoreboard');
+            board.innerHTML = '';
+            players.forEach(p => {
+                const borderColor = p.colorClass.replace('text-', 'border-');
+                const bgColor = p.colorClass.replace('text-', 'bg-').replace('600', '100');
+                board.innerHTML += `
+                    <div class="glass-panel px-4 py-1.5 font-bold text-sm flex items-center gap-2 border-b-2 ${borderColor} ${bgColor}">
+                        <div class="w-6 h-6 rounded-full bg-white flex items-center justify-center shadow-inner text-xs">
+                            <span class="${p.colorClass}">${p.id}</span>
+                        </div>
+                        <span class="text-gray-800">${p.name}:</span> 
+                        <span class="text-base ${p.colorClass} ml-1">${p.score}</span>
+                    </div>
+                `;
+            });
+        }
+
+        const videoElement = document.getElementById('webcam');
+        let faceDetectionEngine;
+        let camera;
+
+        async function initAR() {
+            showScreen('screen-loading');
+            document.getElementById('camera-error').classList.add('hidden');
+            
+            try {
+                faceDetectionEngine = new FaceDetection({locateFile: (file) => {
+                    return `https://cdn.jsdelivr.net/npm/@mediapipe/face_detection/${file}`;
+                }});
+                
+                faceDetectionEngine.setOptions({
+                    model: 'short',
+                    minDetectionConfidence: 0.5
+                });
+                
+                faceDetectionEngine.onResults(onFaceResults);
+
+                camera = new Camera(videoElement, {
+                    onFrame: async () => {
+                        await faceDetectionEngine.send({image: videoElement});
+                    },
+                    width: 640,
+                    height: 480
+                });
+                
+                await camera.start();
+                
+                questions.sort(() => Math.random() - 0.5);
+                currentQuestionIdx = 0;
+                
+                gameState = 'PLAYING';
+                showScreen('screen-game');
+                updateScoreboard();
+                loadQuestion();
+                
+                requestAnimationFrame(gameLoop);
+
+            } catch (error) {
+                console.error("Camera Error:", error);
+                showScreen('screen-main');
+                const errText = document.getElementById('camera-error');
+                errText.innerText = "ไม่สามารถเปิดกล้องได้ กรุณาอนุญาตให้เบราว์เซอร์ใช้งานกล้องแล้วลองอีกครั้ง!";
+                errText.classList.remove('hidden');
+            }
+        }
+
+        function onFaceResults(results) {
+            detectedFaces = [];
+            if (results.detections && results.detections.length > 0) {
+                results.detections.forEach(det => {
+                    const box = det.boundingBox;
+                    const nose = det.landmarks ? det.landmarks[2] : {x: box.xCenter, y: box.yCenter};
+                    
+                    // กลับกล้อง (Mirror) เพื่อให้ขยับซ้าย/ขวาตรงตามผู้เล่น
+                    const mirroredX = (1 - nose.x) * cw;
+
+                    detectedFaces.push({
+                        x: mirroredX, 
+                        y: nose.y * ch,
+                        size: box.width * cw * 0.9 
+                    });
+                });
+
+                detectedFaces.sort((a, b) => a.x - b.x);
+
+                players.forEach((p, idx) => {
+                    if (detectedFaces[idx]) {
+                        p.x = p.x + (detectedFaces[idx].x - p.x) * 0.3;
+                        p.y = p.y + (detectedFaces[idx].y - p.y) * 0.3;
+                        p.size = detectedFaces[idx].size;
+                        p.active = true;
+                    } else {
+                        p.active = false;
+                    }
+                });
+            } else {
+                players.forEach(p => p.active = false);
+            }
+        }
+
+        function loadQuestion() {
+            if (currentQuestionIdx >= questions.length) {
+                endGame();
+                return;
+            }
+
+            const q = questions[currentQuestionIdx];
+            document.getElementById('story-text').innerText = q.story;
+            document.getElementById('question-text').innerText = "ถาม: " + q.question;
+            
+            // อ่านโจทย์ให้จบก่อน แล้วค่อยปล่อยใบไม้ลงมา
+            isReadingStory = true;
+            speak(q.story + " ... " + q.question, false, () => {
+                isReadingStory = false; 
+            });
+            
+            leaves = [];
+            let choicesArr = [
+                {text: q.answer, isCorrect: true},
+                {text: q.distractors[0], isCorrect: false},
+                {text: q.distractors[1], isCorrect: false}
+            ];
+            choicesArr.sort(() => Math.random() - 0.5);
+
+            const sectionWidth = cw / 3;
+            choicesArr.forEach((choice, idx) => {
+                leaves.push({
+                    text: choice.text,
+                    isCorrect: choice.isCorrect,
+                    x: (sectionWidth * idx) + (sectionWidth / 2),
+                    y: -120 - (Math.random() * 50),
+                    // ปรับความเร็วใบไม้ให้ร่วงช้าลงเล็กน้อยตามคำขอ
+                    speed: 1.1 + (ch / 6000), 
+                    radius: cw < 768 ? 60 : 85,
+                    active: true,
+                    consumedBy: null
+                });
+            });
+            isQuestionActive = true;
+        }
+
+        function createExaggeratedEffects(x, y, isCorrect) {
+            const count = isCorrect ? 60 : 30;
+            const colors = isCorrect ? ['#22c55e', '#4ade80', '#facc15', '#ffffff', '#a3e635'] 
+                                     : ['#ef4444', '#f87171', '#000000', '#7f1d1d'];
+            
+            for(let i=0; i < count; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const speed = (Math.random() * (isCorrect ? 12 : 8));
+                particles.push({
+                    x: x, y: y,
+                    vx: Math.cos(angle) * speed,
+                    vy: Math.sin(angle) * speed,
+                    life: 1.0,
+                    decay: isCorrect ? 0.02 : 0.03,
+                    color: colors[Math.floor(Math.random() * colors.length)],
+                    size: Math.random() * (isCorrect ? 6 : 4) + 2
+                });
+            }
+
+            shockwaves.push({
+                x: x, y: y, radius: 5, maxRadius: isCorrect ? 250 : 120,
+                life: 1.0, color: isCorrect ? '134, 239, 172' : '248, 113, 113'
+            });
+
+            floatTexts.push({
+                x: x, y: y - 30,
+                text: isCorrect ? "+100 ยอดเยี่ยม!" : "-50 ผิดจ้า!",
+                color: isCorrect ? '#facc15' : '#ef4444',
+                life: 1.0, vy: -1.5, scale: 0.6
+            });
+        }
+
+        function endGame() {
+            isQuestionActive = false;
+            document.getElementById('story-text').innerText = "🎉 จบเกมแล้ว! ป่ามหัศจรรย์กลับมาสดใสอีกครั้ง 🎉";
+            document.getElementById('question-text').innerText = "เก่งมากทุกคนเลยค่ะ!";
+            speak("จบเกมแล้ว เก่งมากทุกคนเลยค่ะ", true);
+            setTimeout(() => {
+                location.reload();
+            }, 8000);
+        }
+
+        function gameLoop() {
+            if (gameState !== 'PLAYING') return;
+
+            ctx.clearRect(0, 0, cw, ch);
+
+            // 1. วาดฉากหลังป่าให้ชัดเจนสดใส (Clear & Vibrant Background)
+            if (images.bg && !images.bg.failed) {
+                const scale = Math.max(cw / images.bg.width, ch / images.bg.height);
+                const x = (cw / 2) - (images.bg.width / 2) * scale;
+                const y = (ch / 2) - (images.bg.height / 2) * scale;
+                ctx.save();
+                ctx.globalAlpha = 1.0; 
+                ctx.drawImage(images.bg, x, y, images.bg.width * scale, images.bg.height * scale);
+                ctx.restore();
+            } else {
+                ctx.fillStyle = "#064e3b";
+                ctx.fillRect(0, 0, cw, ch);
+            }
+
+            // 2. วาดภาพจากกล้องแบบกลับด้าน (Mirror) และปรับความจางลง (Fade Camera)
+            ctx.save();
+            ctx.scale(-1, 1);
+            ctx.translate(-cw, 0);
+            ctx.globalAlpha = 0.20; 
+            ctx.drawImage(videoElement, 0, 0, cw, ch); 
+            ctx.restore();
+
+            // 3. เรนเดอร์ Shockwaves
+            for(let i = shockwaves.length - 1; i >= 0; i--) {
+                let sw = shockwaves[i];
+                sw.radius += (sw.maxRadius - sw.radius) * 0.1;
+                sw.life -= 0.03;
+                if(sw.life <= 0) { shockwaves.splice(i, 1); continue; }
+                
+                ctx.beginPath();
+                ctx.arc(sw.x, sw.y, sw.radius, 0, Math.PI * 2);
+                ctx.lineWidth = 10 * sw.life;
+                ctx.strokeStyle = `rgba(${sw.color}, ${sw.life})`;
+                ctx.stroke();
+            }
+
+            // 4. เรนเดอร์ Particles
+            for(let i = particles.length - 1; i >= 0; i--) {
+                let p = particles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                p.life -= p.decay;
+                if(p.life <= 0) { particles.splice(i, 1); continue; }
+                
+                ctx.globalAlpha = p.life;
+                ctx.fillStyle = p.color;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.globalAlpha = 1.0;
+
+            // 5. วาดใบไม้คำตอบ
+            if (isQuestionActive) {
+                for(let i=0; i < leaves.length; i++) {
+                    let lf = leaves[i];
+                    if (!lf.active) continue;
+
+                    // ปล่อยให้ใบไม้เลื่อนลงมาเฉพาะตอนอ่านโจทย์จบแล้ว (ด้วยความเร็วที่ช้าลง)
+                    if (!isReadingStory) {
+                        lf.y += lf.speed;
+                    }
+                    
+                    if (lf.y > ch + 100) {
+                        lf.y = -120;
+                    }
+
+                    if (images.leaf && !images.leaf.failed) {
+                        ctx.drawImage(images.leaf, lf.x - lf.radius, lf.y - lf.radius, lf.radius*2, lf.radius*2);
+                    } else {
+                        ctx.fillStyle = "#4ade80";
+                        ctx.beginPath();
+                        ctx.ellipse(lf.x, lf.y, lf.radius, lf.radius*0.6, 0, 0, Math.PI*2);
+                        ctx.fill();
+                        ctx.lineWidth = 3;
+                        ctx.strokeStyle = "#166534";
+                        ctx.stroke();
+                    }
+
+                    // ตัวหนังสือบนใบไม้
+                    ctx.fillStyle = "#1e3a8a";
+                    ctx.font = `bold ${cw < 768 ? '18px' : '24px'} 'Mali'`;
+                    ctx.textAlign = "center";
+                    ctx.textBaseline = "middle";
+                    ctx.lineWidth = 4;
+                    ctx.strokeStyle = "white";
+                    ctx.strokeText(lf.text, lf.x, lf.y);
+                    ctx.fillText(lf.text, lf.x, lf.y);
+
+                    if (!isReadingStory) {
+                        players.forEach(p => {
+                            if (p.active && lf.active) {
+                                let dx = p.x - lf.x;
+                                let dy = p.y - lf.y;
+                                let dist = Math.sqrt(dx*dx + dy*dy);
+
+                                if (dist < lf.radius + (p.size/2.5)) {
+                                    lf.active = false;
+                                    lf.consumedBy = p.id;
+                                    
+                                    if (lf.isCorrect) {
+                                        p.score += 100;
+                                        updateScoreboard();
+                                        playCorrectSound();
+                                        createExaggeratedEffects(lf.x, lf.y, true);
+                                        speak("เก่งมากค่ะ", true);
+                                        
+                                        leaves.forEach(l => l.active = false);
+                                        isQuestionActive = false;
+                                        
+                                        setTimeout(() => {
+                                            currentQuestionIdx++;
+                                            loadQuestion();
+                                        }, 2500);
+
+                                    } else {
+                                        p.score -= 50;
+                                        updateScoreboard();
+                                        playWrongSound();
+                                        createExaggeratedEffects(lf.x, lf.y, false);
+                                        speak("ลองใหม่นะคะ", true);
+                                        
+                                        setTimeout(() => {
+                                            lf.y = -120;
+                                            lf.active = true;
+                                            lf.consumedBy = null;
+                                        }, 1000);
+                                    }
+                                }
+                            }
+                        });
+                    }
+                }
+            }
+
+            // 6. วาดหน้ากากสัตว์ผู้เล่น (ขนาดเล็กลงกำลังพอดี)
+            players.forEach(p => {
+                if (p.active) {
+                    const charImg = images[p.charId];
+                    let drawSize = p.size;
+                    const bobY = Math.sin(Date.now() / 300) * 4;
+
+                    if (charImg && !charImg.failed) {
+                        ctx.drawImage(charImg, p.x - (drawSize/2), p.y - (drawSize/2) + bobY, drawSize, drawSize);
+                    } else {
+                        ctx.fillStyle = p.colorClass.replace('text-', 'bg-').split(' ')[0]; 
+                        ctx.beginPath();
+                        ctx.arc(p.x, p.y + bobY, drawSize/2, 0, Math.PI*2);
+                        ctx.fill();
+                        ctx.fillStyle = "white";
+                        ctx.font = "bold 16px 'Mali'";
+                        ctx.textAlign = "center";
+                        ctx.fillText(`P${p.id}`, p.x, p.y + bobY);
+                    }
+                }
+            });
+
+            // 7. เรนเดอร์ข้อความลอย
+            for(let i = floatTexts.length - 1; i >= 0; i--) {
+                let ft = floatTexts[i];
+                ft.y += ft.vy;
+                ft.life -= 0.02;
+                ft.scale += 0.04;
+                if(ft.life <= 0) { floatTexts.splice(i, 1); continue; }
+                
+                ctx.save();
+                ctx.globalAlpha = ft.life;
+                ctx.translate(ft.x, ft.y);
+                ctx.scale(ft.scale, ft.scale);
+                ctx.font = "900 28px 'Mali'";
+                ctx.textAlign = "center";
+                ctx.textBaseline = "middle";
+                ctx.lineWidth = 5;
+                ctx.strokeStyle = "white";
+                ctx.strokeText(ft.text, 0, 0);
+                
+                ctx.shadowColor = ft.color;
+                ctx.shadowBlur = 10;
+                ctx.fillStyle = ft.color;
+                ctx.fillText(ft.text, 0, 0);
+                ctx.restore();
+            }
+
+            requestAnimationFrame(gameLoop);
+        }
+    </script>
+</body>
+</html>
